@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { ListFilters } from '../components/ListFilters';
+import { EMPTY_FILTERS, filtersToQuery, hasFilters, type ListFilterValues } from '../lib/listFilters';
 import type { Query } from '../lib/api';
 import { api } from '../lib/api';
 import { useList, useOne, useAction } from '../lib/useResource';
@@ -14,8 +16,7 @@ import {
   Pagination,
 } from '../components/ui';
 import { Modal, ConfirmModal } from '../components/Modal';
-import { Select } from '../components/form';
-import { money, qty, date, humanize } from '../lib/format';
+import { money, qty, date } from '../lib/format';
 import type { Invoice, InvoiceStatus } from '../types';
 
 const STATUSES: InvoiceStatus[] = ['DRAFT', 'ISSUED', 'PAID', 'VOID'];
@@ -54,6 +55,11 @@ function InvoiceDetailModal({ id, onClose }: { id: string; onClose: () => void }
           <Button onClick={onClose} disabled={busy}>
             Close
           </Button>
+          {invoice && (
+            <Button onClick={() => window.open(`/invoices/${id}/print`, '_blank', 'noopener')}>
+              Print / PDF
+            </Button>
+          )}
           {canVoid && (
             <Button variant="danger" onClick={() => setConfirmVoid(true)} disabled={busy}>
               Void
@@ -176,11 +182,11 @@ function InvoiceDetailModal({ id, onClose }: { id: string; onClose: () => void }
 
 export function InvoicesPage() {
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const [filters, setFiltersState] = useState<ListFilterValues>(EMPTY_FILTERS);
+  const setFilters = useCallback((next: ListFilterValues) => setFiltersState(next), []);
   const [selected, setSelected] = useState<string | null>(null);
 
-  const query: Query = { page, pageSize: 20 };
-  if (status) query.status = status;
+  const query: Query = { page, pageSize: 20, ...filtersToQuery(filters) };
 
   const { data, isLoading, isError, error } = useList<Invoice>('invoices', '/invoices', query);
 
@@ -188,17 +194,15 @@ export function InvoicesPage() {
     <div>
       <PageHeader title="Invoices" subtitle="Bill customers and track payment" />
 
-      <div className="filter-bar">
-        <Select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(1);
-          }}
-          placeholder="All statuses"
-          options={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
-        />
-      </div>
+      <ListFilters
+        value={filters}
+        onChange={(next) => {
+          setFilters(next);
+          setPage(1);
+        }}
+        statuses={STATUSES}
+        searchPlaceholder="Search by number or customer…"
+      />
 
       <Card>
         {isLoading ? (
@@ -208,7 +212,7 @@ export function InvoicesPage() {
         ) : !data || data.data.length === 0 ? (
           <EmptyState
             title="No invoices yet"
-            message={status ? 'No invoices match this status.' : 'Invoices are created from shipped sales orders.'}
+            message={hasFilters(filters) ? 'No invoices match these filters.' : 'Invoices are created from shipped sales orders.'}
           />
         ) : (
           <>
@@ -217,6 +221,7 @@ export function InvoicesPage() {
                 <thead>
                   <tr>
                     <th>Number</th>
+                    <th>Customer</th>
                     <th>Sales order</th>
                     <th>Status</th>
                     <th>Issued</th>
@@ -230,6 +235,7 @@ export function InvoicesPage() {
                       <td className="mono">
                         <span className="link">{inv.number}</span>
                       </td>
+                      <td>{inv.salesOrder?.customer?.name ?? '—'}</td>
                       <td className="mono">{inv.salesOrder?.number ?? '—'}</td>
                       <td>
                         <StatusBadge status={inv.status} />

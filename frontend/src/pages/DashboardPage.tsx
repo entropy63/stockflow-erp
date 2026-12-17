@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
+import { useLowStock } from '../lib/useLowStock';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader, Card, Spinner, ErrorState, EmptyState, Badge } from '../components/ui';
 import { money, qty, count } from '../lib/format';
@@ -14,17 +15,16 @@ interface StatDef {
 }
 
 export function DashboardPage() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
 
   const summary = useQuery({
     queryKey: ['dashboard'],
     queryFn: () => api.get<DashboardSummary>('/reports/dashboard'),
   });
 
-  const lowStock = useQuery({
-    queryKey: ['low-stock'],
-    queryFn: () => api.get<{ items: LowStockItem[] }>('/reports/low-stock'),
-  });
+  const lowStock = useLowStock();
+  const lowItems: LowStockItem[] = lowStock.data?.items ?? [];
+  const outCount = lowItems.filter((i) => i.onHand <= 0).length;
 
   if (summary.isLoading) return <Spinner center />;
   if (summary.isError)
@@ -43,6 +43,24 @@ export function DashboardPage() {
   return (
     <div>
       <PageHeader title={`Welcome back, ${user?.name.split(' ')[0]}`} subtitle="Here's your operation at a glance" />
+
+      {lowItems.length > 0 && (
+        <div className={`alert ${outCount > 0 ? 'alert--danger' : ''}`} role="alert">
+          <span>
+            ⚠️ <strong>{lowItems.length}</strong> product{lowItems.length === 1 ? ' is' : 's are'} at or below
+            the reorder point{outCount > 0 && <>, and <strong>{outCount}</strong> {outCount === 1 ? 'is' : 'are'} out of stock</>}.
+          </span>
+          {can('purchase:write') ? (
+            <Link to="/purchase-orders" className="link">
+              Create a purchase order →
+            </Link>
+          ) : (
+            <Link to="/reports" className="link">
+              View report →
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="stat-grid">
         {stats.map((stat) => {

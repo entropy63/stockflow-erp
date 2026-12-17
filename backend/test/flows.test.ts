@@ -205,3 +205,30 @@ describe('document numbers', () => {
     expect((second.order ?? second.purchaseOrder ?? second).number).not.toBe(firstPo.number);
   });
 });
+
+describe('list search and date filters', () => {
+  it('finds orders by number or partner name and by date', async () => {
+    const { supplier, products } = await fixtures();
+    const purchasing = await signIn('purchasing@stockflow.dev');
+    const created = await purchasing.post('/api/purchase-orders').send({
+      supplierId: supplier.id,
+      lines: [{ productId: products[0].id, quantity: 1, unitCost: 1 }],
+    });
+    const po = created.body.order ?? created.body.purchaseOrder ?? created.body;
+
+    const byNumber = await purchasing.get('/api/purchase-orders').query({ search: po.number.toLowerCase() });
+    expect(byNumber.body.data.map((o: { id: string }) => o.id)).toEqual([po.id]);
+
+    const byPartner = await purchasing
+      .get('/api/purchase-orders')
+      .query({ search: supplier.name.slice(0, 5).toUpperCase() });
+    expect(byPartner.body.data.length).toBeGreaterThan(0);
+    expect(byPartner.body.data.every((o: { supplierId: string }) => o.supplierId === supplier.id)).toBe(true);
+
+    const day = new Date().toISOString().slice(0, 10);
+    const todayOnly = await purchasing.get('/api/purchase-orders').query({ from: day, to: day, pageSize: 100 });
+    expect(todayOnly.body.data.some((o: { id: string }) => o.id === po.id)).toBe(true);
+    const past = await purchasing.get('/api/purchase-orders').query({ to: '2000-01-01' });
+    expect(past.body.data).toEqual([]);
+  });
+});

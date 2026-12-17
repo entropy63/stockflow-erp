@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import type { SalesOrderStatus } from '@prisma/client';
-import { parsePagination, paginated } from '../../lib/http';
+import { parsePagination, paginated, parseDate } from '../../lib/http';
 import * as salesService from './sales.service';
 
 export async function list(req: Request, res: Response) {
@@ -8,6 +8,9 @@ export async function list(req: Request, res: Response) {
   const { orders, total } = await salesService.listSalesOrders({
     status: req.query.status as SalesOrderStatus | undefined,
     customerId: req.query.customerId as string | undefined,
+    search: (req.query.search as string | undefined)?.trim() || undefined,
+    from: parseDate(req.query.from),
+    to: parseDate(req.query.to, true),
     skip: pagination.skip,
     take: pagination.take,
   });

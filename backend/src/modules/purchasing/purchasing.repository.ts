@@ -8,6 +8,9 @@ import { prisma } from '../../db';
 export interface PurchaseOrderFilters {
   status?: PurchaseOrderStatus;
   supplierId?: string;
+  search?: string;
+  from?: Date;
+  to?: Date;
   skip: number;
   take: number;
 }
@@ -27,6 +30,16 @@ export function findMany(filters: PurchaseOrderFilters) {
   const where: Prisma.PurchaseOrderWhereInput = {};
   if (filters.status) where.status = filters.status;
   if (filters.supplierId) where.supplierId = filters.supplierId;
+  // Free-text search on the document number or the partner's name.
+  if (filters.search) {
+    where.OR = [
+      { number: { contains: filters.search, mode: 'insensitive' } },
+      { supplier: { name: { contains: filters.search, mode: 'insensitive' } } },
+    ];
+  }
+  if (filters.from || filters.to) {
+    where.createdAt = { gte: filters.from, lte: filters.to };
+  }
 
   return prisma.$transaction([
     prisma.purchaseOrder.findMany({

@@ -4,6 +4,9 @@ import { prisma } from '../../db';
 export interface SalesOrderFilters {
   status?: SalesOrderStatus;
   customerId?: string;
+  search?: string;
+  from?: Date;
+  to?: Date;
   skip: number;
   take: number;
 }
@@ -26,6 +29,16 @@ export function findMany(filters: SalesOrderFilters) {
   const where: Prisma.SalesOrderWhereInput = {};
   if (filters.status) where.status = filters.status;
   if (filters.customerId) where.customerId = filters.customerId;
+  // Free-text search on the document number or the partner's name.
+  if (filters.search) {
+    where.OR = [
+      { number: { contains: filters.search, mode: 'insensitive' } },
+      { customer: { name: { contains: filters.search, mode: 'insensitive' } } },
+    ];
+  }
+  if (filters.from || filters.to) {
+    where.createdAt = { gte: filters.from, lte: filters.to };
+  }
 
   return prisma.$transaction([
     prisma.salesOrder.findMany({

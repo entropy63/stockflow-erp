@@ -12,11 +12,22 @@ import {
 } from '../components/ui';
 import { Field, Input } from '../components/form';
 import { money, qty, count } from '../lib/format';
+import { toCsv, downloadCsv, today } from '../lib/csv';
 import type { LowStockItem, Valuation, SalesSummary } from '../types';
 
 type Tab = 'low-stock' | 'valuation' | 'sales';
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+function ExportBar({ onExport }: { onExport: () => void }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 20px 0' }}>
+      <Button size="sm" onClick={onExport}>
+        ⬇ Export CSV
+      </Button>
+    </div>
+  );
+}
 
 function LowStockReport() {
   const { data, isLoading, isError, error } = useQuery({
@@ -35,7 +46,23 @@ function LowStockReport() {
       />
     );
 
+  const items = data.items;
   return (
+    <>
+    <ExportBar
+      onExport={() =>
+        downloadCsv(
+          `low-stock-${today()}.csv`,
+          toCsv(items, [
+            { header: 'SKU', value: (r) => r.sku },
+            { header: 'Product', value: (r) => r.name },
+            { header: 'On hand', value: (r) => r.onHand },
+            { header: 'Reorder point', value: (r) => r.reorderPoint },
+            { header: 'Status', value: (r) => (r.onHand <= 0 ? 'Out of stock' : 'Low') },
+          ]),
+        )
+      }
+    />
     <div className="table-wrap">
       <table className="table">
         <thead>
@@ -66,6 +93,7 @@ function LowStockReport() {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -80,8 +108,23 @@ function ValuationReport() {
   if (!data || data.items.length === 0)
     return <EmptyState title="No stock on hand" message="Once you hold inventory it'll be valued here." />;
 
+  const valuation = data;
   return (
     <>
+      <ExportBar
+        onExport={() =>
+          downloadCsv(
+            `inventory-valuation-${today()}.csv`,
+            toCsv(valuation.items, [
+              { header: 'SKU', value: (r) => r.sku },
+              { header: 'Product', value: (r) => r.name },
+              { header: 'On hand', value: (r) => r.onHand },
+              { header: 'Unit cost', value: (r) => r.costPrice },
+              { header: 'Value', value: (r) => r.value },
+            ]) + `\r\n,,,Total,${valuation.totalValue}`,
+          )
+        }
+      />
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -142,6 +185,27 @@ function SalesReport() {
         <Button variant="primary" onClick={() => refetch()} disabled={isFetching} style={{ alignSelf: 'flex-end', marginBottom: 16 }}>
           {isFetching ? 'Loading…' : 'Refresh'}
         </Button>
+        {data && (
+          <Button
+            onClick={() =>
+              downloadCsv(
+                `sales-summary-${from}-to-${to}.csv`,
+                toCsv([data], [
+                  { header: 'From', value: () => from },
+                  { header: 'To', value: () => to },
+                  { header: 'Invoices', value: (r) => r.invoiceCount },
+                  { header: 'Invoiced total', value: (r) => r.invoicedTotal },
+                  { header: 'Paid invoices', value: (r) => r.paidCount },
+                  { header: 'Paid total', value: (r) => r.paidTotal },
+                  { header: 'Outstanding', value: (r) => Math.round((r.invoicedTotal - r.paidTotal) * 100) / 100 },
+                ]),
+              )
+            }
+            style={{ alignSelf: 'flex-end', marginBottom: 16 }}
+          >
+            ⬇ Export CSV
+          </Button>
+        )}
       </div>
 
       {isLoading ? (

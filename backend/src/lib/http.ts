@@ -28,3 +28,13 @@ export function paginated<T>(data: T[], total: number, pagination: Pagination) {
     },
   };
 }
+
+// Parse an optional YYYY-MM-DD query value. With endOfDay, a bare date covers
+// the whole day (so "to=2026-12-17" includes orders made on the 17th).
+export function parseDate(value: unknown, endOfDay = false): Date | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value)) d.setUTCHours(23, 59, 59, 999);
+  return d;
+}

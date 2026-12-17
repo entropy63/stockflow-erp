@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Query } from '../lib/api';
 import { useList } from '../lib/useResource';
@@ -13,9 +13,10 @@ import {
   StatusBadge,
   Pagination,
 } from './ui';
-import { Select } from './form';
+import { ListFilters } from './ListFilters';
+import { EMPTY_FILTERS, filtersToQuery, hasFilters, type ListFilterValues } from '../lib/listFilters';
 import { OrderForm } from './OrderForm';
-import { money, date, humanize } from '../lib/format';
+import { money, date } from '../lib/format';
 import type {
   PurchaseOrder,
   SalesOrder,
@@ -94,13 +95,13 @@ export function OrderListPage({ mode }: { mode: Mode }) {
   const { can } = useAuth();
   const navigate = useNavigate();
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const [filters, setFiltersState] = useState<ListFilterValues>(EMPTY_FILTERS);
+  const setFilters = useCallback((next: ListFilterValues) => setFiltersState(next), []);
   const [creating, setCreating] = useState(false);
 
   const canWrite = can(cfg.writePerm);
 
-  const query: Query = { page, pageSize: 20 };
-  if (status) query.status = status;
+  const query: Query = { page, pageSize: 20, ...filtersToQuery(filters) };
 
   const { data, isLoading, isError, error } = useList<Order>(cfg.queryKey, cfg.endpoint, query);
 
@@ -118,17 +119,15 @@ export function OrderListPage({ mode }: { mode: Mode }) {
         }
       />
 
-      <div className="filter-bar">
-        <Select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(1);
-          }}
-          placeholder="All statuses"
-          options={cfg.statuses.map((s) => ({ value: s, label: humanize(s) }))}
-        />
-      </div>
+      <ListFilters
+        value={filters}
+        onChange={(next) => {
+          setFilters(next);
+          setPage(1);
+        }}
+        statuses={cfg.statuses}
+        searchPlaceholder={`Search by number or ${cfg.partnerHeader.toLowerCase()}…`}
+      />
 
       <Card>
         {isLoading ? (
@@ -138,9 +137,9 @@ export function OrderListPage({ mode }: { mode: Mode }) {
         ) : !data || data.data.length === 0 ? (
           <EmptyState
             title={`No ${cfg.entity}s yet`}
-            message={status ? 'No orders match this status.' : `Get started by creating a ${cfg.entity}.`}
+            message={hasFilters(filters) ? 'No orders match these filters.' : `Get started by creating a ${cfg.entity}.`}
             action={
-              canWrite && !status ? (
+              canWrite && !hasFilters(filters) ? (
                 <Button variant="primary" onClick={() => setCreating(true)}>
                   + {cfg.newLabel}
                 </Button>

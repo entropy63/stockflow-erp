@@ -62,7 +62,7 @@ cp .env.example .env
 
 # 4. Generate the Prisma client + create the schema
 npx prisma generate
-npx prisma migrate dev --name init
+npx prisma migrate dev
 
 # 5. Seed sample data (users, catalog, partners, warehouses, opening stock)
 npm run db:seed
@@ -91,26 +91,33 @@ All use the password **`Password123!`**:
 ## Trying it out
 
 ```bash
-# Log in → get a token
-curl -s http://localhost:4000/api/auth/login \
+# Log in. The session is set as an httpOnly cookie, so keep a cookie jar.
+curl -s -c jar.txt http://localhost:4000/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@stockflow.dev","password":"Password123!"}'
 
-# Use the token
-TOKEN=... # copy "token" from the response
-curl -s http://localhost:4000/api/reports/dashboard -H "Authorization: Bearer $TOKEN"
-curl -s http://localhost:4000/api/products         -H "Authorization: Bearer $TOKEN"
+# Reads just need the cookie
+curl -s -b jar.txt http://localhost:4000/api/reports/dashboard
+curl -s -b jar.txt "http://localhost:4000/api/purchase-orders?search=PO-0000&from=2026-01-01"
+
+# Writes with the cookie also need the CSRF header
+curl -s -b jar.txt -X POST http://localhost:4000/api/categories \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: stockflow' \
+  -d '{"name":"Frozen"}'
 ```
 
 ## API surface
 
-All routes are under `/api`. Everything except `/health` and `/auth/login`
-requires `Authorization: Bearer <token>`.
+All routes are under `/api`. Everything except `/health`, `/auth/login` and
+`/auth/logout` requires a session: the `sf_session` cookie set by login (plus
+`X-Requested-With: stockflow` on writes), or `Authorization: Bearer <token>` for
+scripts. The user is re-checked on every request, so deactivating someone or
+changing their role takes effect immediately.
 
 | Prefix                 | Purpose                                        |
 | ---------------------- | ---------------------------------------------- |
 | `/health`              | Liveness check (no auth)                       |
-| `/auth`                | `POST /login`, `GET /me`                       |
+| `/auth`                | `POST /login`, `POST /logout`, `GET /me`       |
 | `/users`               | User admin (ADMIN)                             |
 | `/categories`          | Product categories                             |
 | `/products`            | Catalog                                        |
@@ -157,3 +164,30 @@ requires `Authorization: Bearer <token>`.
 - The seed posts opening stock through the real engine (as an "opening count"
   adjustment), so the seeded data satisfies the same balance/ledger invariant the
   app enforces at runtime.
+
+## Security and consistency notes
+
+- **Login throttling.** After 5 failed attempts for one email (or 20 from one IP)
+  within 15 minutes, `/auth/login` answers `429` with a `Retry-After` header.
+  The counter lives in memory, so it resets when the API restarts.
+- **No double actions.** Receiving, shipping, invoicing and voiding lock the
+  document row first, and status changes only apply if the document is still in
+  the expected state. A double-clicked button gets `409` instead of applying twice.
+- **Document numbers** (PO-, GR-, SO-, SH-, INV-, ADJ-, TRF-) come from one
+  PostgreSQL sequence per type, so they never clash or get reused.
+- **List filters.** `/purchase-orders`, `/sales-orders` and `/invoices` accept
+  `search` (number or partner name), `from` and `to` (YYYY-MM-DD) as well as `status`.
+
+## Tests
+
+```bash
+# one-time: create the test database (same server and user as DATABASE_URL)
+createdb -h localhost -p 5433 -U stockflow stockflow_test
+
+npm test
+```
+
+Tests run against `stockflow_test` (or `TEST_DATABASE_URL`), never your dev
+database. Each run applies migrations and re-seeds it. They cover sign-in,
+deactivation, throttling, the inventory ledger invariant, the purchase and
+sales flows, double-click races and document numbering.

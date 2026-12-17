@@ -14,6 +14,7 @@ import { PurchaseOrderDetailPage } from './pages/PurchaseOrderDetailPage';
 import { SalesOrdersPage } from './pages/SalesOrdersPage';
 import { SalesOrderDetailPage } from './pages/SalesOrderDetailPage';
 import { InvoicesPage } from './pages/InvoicesPage';
+import { InvoicePrintPage } from './pages/InvoicePrintPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { UsersPage } from './pages/UsersPage';
 import type { Permission } from './lib/permissions';
@@ -28,6 +29,10 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/invoices/:id/print"
+        element={<RequireAuth>{guard('sales:read', <InvoicePrintPage />)}</RequireAuth>}
+      />
       <Route
         path="/"
         element={

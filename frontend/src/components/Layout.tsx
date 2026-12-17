@@ -1,12 +1,14 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import type { Permission } from '../lib/permissions';
+import { useLowStock } from '../lib/useLowStock';
 
 interface NavItem {
   to: string;
   label: string;
   icon: string;
   permission: Permission;
+  lowStockBadge?: boolean;
 }
 
 interface NavGroup {
@@ -37,7 +39,7 @@ const NAV: NavGroup[] = [
     heading: 'Inventory',
     items: [
       { to: '/warehouses', label: 'Warehouses', icon: '🏬', permission: 'warehouse:read' },
-      { to: '/inventory', label: 'Stock', icon: '📊', permission: 'inventory:read' },
+      { to: '/inventory', label: 'Stock', icon: '📊', permission: 'inventory:read', lowStockBadge: true },
     ],
   },
   {
@@ -51,7 +53,7 @@ const NAV: NavGroup[] = [
   {
     heading: 'Admin',
     items: [
-      { to: '/reports', label: 'Reports', icon: '📈', permission: 'report:read' },
+      { to: '/reports', label: 'Reports', icon: '📈', permission: 'report:read', lowStockBadge: true },
       { to: '/users', label: 'Users', icon: '⚙️', permission: 'user:read' },
     ],
   },
@@ -68,6 +70,8 @@ function initials(name: string): string {
 
 export function Layout() {
   const { user, logout, can } = useAuth();
+  const lowStock = useLowStock(Boolean(user) && can('report:read'));
+  const lowCount = lowStock.data?.items.length ?? 0;
   if (!user) return null;
 
   return (
@@ -93,6 +97,11 @@ export function Layout() {
                   >
                     <span className="nav-link__icon">{item.icon}</span>
                     {item.label}
+                    {item.lowStockBadge && lowCount > 0 && (
+                      <span className="nav-badge" title={`${lowCount} product(s) at or below reorder point`}>
+                        {lowCount}
+                      </span>
+                    )}
                   </NavLink>
                 ))}
               </div>
