@@ -1,19 +1,21 @@
 import jwt from 'jsonwebtoken';
-import type {Role} from  '@prisma/client';
-import {env} from '../env';
+import type { Role } from '@prisma/client';
+import { env } from '../env';
 
-export  interface TokenPayload {
-    sub: string;
-    email: string;
-    role: Role;
+export interface TokenPayload {
+  sub: string; // user id
+  role: Role;
+  email: string;
 }
 
-const EXPIRES_IN_SECONDS = 60 * 60 * 24 * 7; // 7 days
-
 export function signToken(payload: TokenPayload): string {
-    return jwt.sign(payload, env.JWT_SECRET, {expiresIn: EXPIRES_IN_SECONDS});
+  return jwt.sign(payload, env.JWT_SECRET, {
+    expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+  });
 }
 
 export function verifyToken(token: string): TokenPayload {
-    return jwt.verify(token, env.JWT_SECRET) as TokenPayload;
-}   
+  // Throws if invalid/expired; the auth middleware catches and maps to 401.
+  const decoded = jwt.verify(token, env.JWT_SECRET);
+  return decoded as TokenPayload;
+}

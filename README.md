@@ -1,141 +1,123 @@
 # StockFlow
 
-A focused inventory and sales ERP for small businesses — track what you have, what
-you're buying, and what you're selling, without the weight of full accounting
-software.
+**StockFlow** is a focused inventory + sales ERP for small businesses (not full
+accounting): a typed API and a matching single-page app that share the same
+models, response shapes, and permission rules.
 
-> **Status: in active development.** The backend is being built incrementally. See
-> [Project status](#project-status) for what exists today versus what's planned.
-> This README describes the intended system; it is not yet a finished product.
+```
+  backend/    Express 5 + TypeScript + Prisma 6 + PostgreSQL   → :4000
+  frontend/   React 18 + Vite 5 + TypeScript + React Query      → :5173
+```
 
-## Scope
+## What it covers
 
-StockFlow is deliberately **not** a full accounting package. It covers inventory and
-the sales/purchasing flows around it, and stops there.
+- **Auth & RBAC** — JWT login; six roles expanded to a per-route permission set.
+- **Catalog & partners** — products, categories, suppliers, customers.
+- **Warehouses & inventory** — multi-warehouse balances backed by an append-only
+  stock-movement ledger; a single engine is the only writer, so
+  `balance == SUM(movements)` always holds and stock never goes negative.
+- **Purchasing** — POs (DRAFT → SUBMITTED → APPROVED) → goods receipts (stock in).
+- **Sales** — SOs (confirm) → shipments (stock out) → invoices, partial-fulfilment
+  aware per line.
+- **Invoices** — issue / pay / void (void reverses the sales order).
+- **Reports** — dashboard, low-stock, inventory valuation, sales summary.
 
-**Planned capabilities**
+The frontend mirrors the backend's permission map to hide/disable actions a role
+can't perform; the server still authorizes every request independently.
 
-- **Catalog** — products, categories, units of measure
-- **Partners** — suppliers and customers
-- **Warehouses & inventory** — on-hand quantity per product per warehouse, backed by
-  an append-only stock-movement ledger so every change is auditable
-- **Purchasing** — purchase orders → approval → goods receipts (stock in)
-- **Sales** — sales orders → shipments (stock out) → invoices
-- **Adjustments & transfers** — controlled stock corrections and inter-warehouse moves
-- **Reporting** — stock levels, low-stock alerts, inventory valuation, sales summaries
-- **Security** — role-based access control across the API and UI
+## Prerequisites
 
-## Tech stack
+- **Node.js 20+**
+- **PostgreSQL 14+** running locally (or reachable via `DATABASE_URL`)
 
-| Layer | Choice |
-| --- | --- |
-| Language | TypeScript |
-| Runtime | Node.js |
-| API framework | Express 5 |
-| Database | PostgreSQL |
-| ORM | Prisma |
-| Validation | Zod |
-| Auth | JWT + bcrypt |
+## Run it — full runbook
 
-## Getting started
+Two terminals: one for the API, one for the web app. **Start the backend first.**
 
-### Prerequisites
-
-- Node.js 20+
-- PostgreSQL 14+ running locally
-
-### Setup
+### 1 · Backend (`backend`)
 
 ```bash
 cd backend
 
-# 1. Install dependencies
+# Install dependencies
 npm install
 
-# 2. Create the database role and database
+# Create the database + role (psql as a superuser) — matches .env.example
 psql -U postgres -c "CREATE ROLE stockflow WITH LOGIN PASSWORD 'stockflow';"
-psql -U postgres -c "ALTER ROLE stockflow CREATEDB;"   # needed by Prisma Migrate
-psql -U postgres -c "CREATE DATABASE stockflow OWNER stockflow;"
+psql -U postgres -c "CREATE DATABASE stockflow_ref OWNER stockflow;"
 
-# 3. Configure environment
-cp .env.example .env     # then edit if your Postgres differs
+# Configure environment (JWT_SECRET must be >= 32 chars; edit if your PG differs)
+cp .env.example .env
 
-# 4. Apply the schema
+# Generate the Prisma client and apply the migrations.
+# On a fresh DB this also runs the seed automatically (prisma.seed hook).
 npx prisma generate
 npx prisma migrate dev
 
-# 5. Start the API
+# (Only if you need to re-seed later)
+npm run db:seed
+
+# Start the API → http://localhost:4000
 npm run dev
 ```
 
-The API starts on `http://localhost:4000`. Check it's alive:
+### 2 · Frontend (`frontend`)
 
 ```bash
-curl http://localhost:4000/health
+cd frontend
+
+# Install dependencies
+npm install
+
+# Optional: the app calls /api by default, which Vite proxies to :4000.
+# Only needed if your backend runs elsewhere.
+cp .env.example .env
+
+# Start the dev server → http://localhost:5173
+npm run dev
 ```
 
-### Useful scripts
+Open **http://localhost:5173** and sign in. The login screen is prefilled with
+the seeded admin account.
 
-| Script | Purpose |
-| --- | --- |
-| `npm run dev` | Start the API with hot reload |
-| `npm run typecheck` | Type-check without emitting |
-| `npm test` | Run the test suite |
-| `npm run lint` | Lint |
-| `npm run format` | Format with Prettier |
-| `npx prisma studio` | Browse the database in a GUI |
+## Seeded accounts
 
-## Design notes
+All seeded users share the password **`Password123!`**:
 
-A few decisions that shape the codebase:
+| Email                      | Role       | Can do                                    |
+| -------------------------- | ---------- | ----------------------------------------- |
+| `admin@stockflow.dev`      | ADMIN      | Everything, including user management     |
+| `manager@stockflow.dev`    | MANAGER    | Everything except managing users          |
+| `purchasing@stockflow.dev` | PURCHASING | Products, suppliers, purchase orders      |
+| `warehouse@stockflow.dev`  | WAREHOUSE  | Stock adjustments/transfers, receive/ship |
+| `sales@stockflow.dev`      | SALES      | Customers, sales orders, invoicing        |
+| `viewer@stockflow.dev`     | VIEWER     | Read-only across the app                  |
 
-- **Money never touches floating point.** Monetary values are stored as `Decimal` in
-  Postgres and travel over the API as decimal *strings*, so precision is never lost
-  to IEEE-754 rounding. The client coerces to a number only for display.
-- **Inventory is a ledger.** Every stock change appends an immutable movement row and
-  updates the on-hand balance in the same database transaction. That keeps
-  `balance == SUM(movements)` true, and lets the system reject any movement that
-  would drive stock negative.
-- **Layered backend.** Each feature module is split into
-  `routes → controller → service → repository`, so HTTP concerns, business rules, and
-  data access stay separable and testable.
-- **The server is the source of truth.** Any permission or pricing logic mirrored in
-  a client is for user experience only; the API re-checks everything.
+Sign in as different roles to watch the navigation and action buttons change.
 
-## Project structure
+## A tour to try
 
-```
-backend/
-  prisma/
-    schema.prisma          Data model
-    migrations/            Migration history
-  src/
-    app.ts                 Express app assembly
-    server.ts              HTTP server entrypoint
-    env.ts                 Validated environment config
-    db.ts                  Prisma client
-    domain/                Errors and shared business rules
-    middleware/            Auth, validation, error handling
-    modules/               Feature modules (health, auth, ...)
-```
+1. Sign in as **purchasing**, create a purchase order, submit it.
+2. Sign in as **manager** (or admin), approve it.
+3. Sign in as **warehouse**, receive the goods into a warehouse — watch stock rise
+   on the Inventory page.
+4. Sign in as **sales**, create a sales order, confirm it, ship it (stock falls),
+   then raise an invoice.
+5. Mark the invoice paid, then open **Reports** to see it in the sales summary and
+   the stock reflected in valuation / low-stock.
 
-## Project status
+## More detail
 
-**Implemented**
+- Backend architecture, API surface, and response shapes:
+  [`backend/README.md`](backend/README.md)
+- Frontend stack, project structure, and conventions:
+  [`frontend/README.md`](frontend/README.md)
 
-- Express application skeleton with layered module structure
-- Environment validation and centralised error handling
-- Health check endpoint
-- Prisma + PostgreSQL wired up, with the `User` model and its first migration
+## Notes
 
-**In progress**
-
-- Authentication and role-based access control
-
-**Planned**
-
-- Catalog, partners, warehouses, purchasing, sales, invoicing, reporting
-
-## License
-
-Not yet licensed.
+- **Money never touches floats.** It's stored as `Decimal` and travels over the
+  API as decimal *strings*; the UI coerces to `Number` only for display.
+- **Pricing previews** in the UI are for feedback while typing — the backend
+  recomputes every line and total authoritatively on submit.
+- **Auth token** is a JWT in `localStorage` (`stockflow.token`), sent as a
+  `Bearer` header.

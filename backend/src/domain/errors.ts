@@ -1,63 +1,53 @@
-/**
- * Application error hierarchy.
- * Services throw these; the central error middleware maps them to HTTP responses.
- * Never throw a raw Error for expected business failures.
- */
-export class AppError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-  ) {
+// Application error hierarchy. Services throw these; the error middleware maps
+// them to HTTP responses with the shape { error: { code, message, details? } }.
+
+export abstract class AppError extends Error {
+  abstract readonly status: number;
+  abstract readonly code: string;
+  readonly details?: unknown;
+
+  constructor(message: string, details?: unknown) {
     super(message);
-    this.name = 'AppError';
+    this.name = this.constructor.name;
+    this.details = details;
   }
 }
 
-/** 400 — semantically invalid input that zod can't catch (e.g. empty order lines). */
 export class ValidationError extends AppError {
-  constructor(message: string) {
-    super(400, 'VALIDATION_ERROR', message);
-    this.name = 'ValidationError';
-  }
+  readonly status = 400;
+  readonly code = 'VALIDATION_ERROR';
 }
 
-/** 401 — missing or invalid credentials. */
 export class UnauthorizedError extends AppError {
+  readonly status = 401;
+  readonly code = 'UNAUTHORIZED';
   constructor(message = 'Authentication required') {
-    super(401, 'UNAUTHORIZED', message);
-    this.name = 'UnauthorizedError';
+    super(message);
   }
 }
 
-/** 403 — authenticated but lacking the required permission. */
 export class ForbiddenError extends AppError {
+  readonly status = 403;
+  readonly code = 'FORBIDDEN';
   constructor(message = 'You do not have permission to perform this action') {
-    super(403, 'FORBIDDEN', message);
-    this.name = 'ForbiddenError';
+    super(message);
   }
 }
 
-/** 404 — resource does not exist. Message is built from the resource name and optional id. */
 export class NotFoundError extends AppError {
-  constructor(resource: string, id?: string | number) {
-    super(404, 'NOT_FOUND', id ? `${resource} ${id} not found` : `${resource} not found`);
-    this.name = 'NotFoundError';
+  readonly status = 404;
+  readonly code = 'NOT_FOUND';
+  constructor(resource: string, id?: string) {
+    super(id ? `${resource} '${id}' was not found` : `${resource} was not found`);
   }
 }
 
-/** 409 — state conflict, e.g. duplicate key or invalid status transition. */
 export class ConflictError extends AppError {
-  constructor(message: string) {
-    super(409, 'CONFLICT', message);
-    this.name = 'ConflictError';
-  }
+  readonly status = 409;
+  readonly code = 'CONFLICT';
 }
 
-/** 422 — business rule violation, e.g. insufficient stock. */
 export class BusinessRuleError extends AppError {
-  constructor(message: string) {
-    super(422, 'BUSINESS_RULE', message);
-    this.name = 'BusinessRuleError';
-  }
+  readonly status = 422;
+  readonly code = 'BUSINESS_RULE';
 }

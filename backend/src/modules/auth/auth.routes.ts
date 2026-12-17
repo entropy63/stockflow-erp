@@ -1,8 +1,10 @@
 import { Router } from 'express';
-import {validateBody} from '../../middleware/validate';
+import * as authController from './auth.controller';
+import { validate } from '../../middleware/validate';
+import { authenticate } from '../../middleware/auth';
 import { loginSchema } from './auth.schema';
-import { loginHandler } from './auth.controller';
 
 export const authRouter = Router();
 
-authRouter.post('/login', validateBody(loginSchema), loginHandler);
+authRouter.post('/login', validate({ body: loginSchema }), authController.login);
+authRouter.get('/me', authenticate, authController.me);

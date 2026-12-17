@@ -2,31 +2,29 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-
+import './types/express.d'; // load the Request augmentation
 import { env } from './env';
-import { healthRouter } from './modules/health/health.routes';
+import { apiRouter } from './routes';
 import { notFoundHandler } from './middleware/not-found';
 import { errorHandler } from './middleware/error-handler';
-import {authRouter} from './modules/auth/auth.routes';
-import { categoryRouter } from './modules/catalog/category/category.routes';
-import { unitRouter } from './modules/catalog/unit/unit.routes';
-import { productRouter } from './modules/catalog/product/product.routes';
 
-
+// App factory kept separate from server.ts so tests can exercise the app with
+// supertest without binding a port.
 export function createApp() {
-const app = express();
-app.use(cors({origin:  env.CORS_ORIGIN}));
-app.use(express.json());
-app.use(helmet());
-app.use(morgan('dev'));
+  const app = express();
 
-app.use('/health', healthRouter);
-app.use('/auth', authRouter);
-app.use('/categories',categoryRouter)
-app.use('/units',unitRouter)
-app.use('/products',productRouter)
-app.use(notFoundHandler);
-app.use(errorHandler);
+  app.use(helmet());
+  app.use(cors({ origin: env.CORS_ORIGIN }));
+  app.use(express.json());
+  if (env.NODE_ENV !== 'test') {
+    app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+  }
 
-return app;
+  app.use('/api', apiRouter);
+
+  // 404 for unmatched routes, then the central error handler LAST.
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
 }

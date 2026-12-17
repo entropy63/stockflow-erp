@@ -1,30 +1,37 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { RequestHandler } from 'express';
+import { UnauthorizedError, ForbiddenError } from '../domain/errors';
 import { verifyToken } from '../lib/token';
-import { UnauthorizedError} from  "../domain/errors"
-import {Role} from "@prisma/client";
-import { ForbiddenError } from '../domain/errors';
-export function authenticate(req: Request, _res: Response, next: NextFunction) {
-    const header = req.headers.authorization;
+import { can, type Permission } from '../domain/permissions';
 
-    if (!header || !header.startsWith('Bearer ')){
-        return next(new UnauthorizedError('Missing or invalid authorization header'));
-    }
-const token = header.slice('Bearer '.length);
+// Verifies the Bearer token and attaches `req.user`. Throwing here is caught by
+// Express 5's async/sync error forwarding and mapped to 401 by the middleware.
+export const authenticate: RequestHandler = (req, _res, next) => {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) {
+    throw new UnauthorizedError('Missing or malformed Authorization header');
+  }
 
-try {
-    req.user = verifyToken(token);
+  const token = header.slice('Bearer '.length).trim();
+  try {
+    const payload = verifyToken(token);
+    req.user = { id: payload.sub, email: payload.email, role: payload.role };
     next();
-} catch{
-    next(new UnauthorizedError('Invalid token'));
-}}
-export function authorize(...allowed:Role[]){
-    return  (req: Request, _res: Response,next: NextFunction)=>{
-        if (!req.user){
-            return next(new UnauthorizedError("Authentication required"))
-        }
-        if (!allowed.includes(req.user.role)){
-            return next(new ForbiddenError())
-        }
-        next()
+  } catch {
+    throw new UnauthorizedError('Invalid or expired token');
+  }
+};
+
+// Guards a route behind one or more permissions. The user must hold ALL of them.
+// Must run after `authenticate`.
+export function authorize(...required: Permission[]): RequestHandler {
+  return (req, _res, next) => {
+    if (!req.user) {
+      throw new UnauthorizedError();
     }
+    const missing = required.filter((p) => !can(req.user!.role, p));
+    if (missing.length > 0) {
+      throw new ForbiddenError(`Missing permission: ${missing.join(', ')}`);
+    }
+    next();
+  };
 }

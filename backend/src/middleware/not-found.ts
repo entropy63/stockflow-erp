@@ -1,7 +1,8 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { NotFoundError } from '../domain/errors';
 
-/** Turns any unmatched route into our standard 404 instead of Express's default HTML. */
-export function notFoundHandler(_req: Request, _res: Response, next: NextFunction) {
-  next(new NotFoundError('Route'));
-}
+// Reached only when no route matched. Forward a NotFoundError to the error
+// handler so unmatched routes use the same response contract as everything else.
+export const notFoundHandler: RequestHandler = (req, _res, next) => {
+  next(new NotFoundError('Route', req.originalUrl));
+};
