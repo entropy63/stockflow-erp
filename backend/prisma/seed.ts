@@ -1,6 +1,6 @@
 import { PrismaClient, Role, AdjustmentReason, MovementType } from '@prisma/client';
 import { hashPassword } from '../src/lib/password';
-import { docNumber } from '../src/lib/document-number';
+import { nextDocNumber } from '../src/lib/document-number';
 import { postMovements, type MovementInput } from '../src/modules/inventory/inventory.engine';
 
 // Seed data for the StockFlow reference build. Idempotent: it wipes every table
@@ -182,10 +182,9 @@ async function seedOpeningStock(
 
       if (movements.length === 0) continue;
 
-      const seq = (await tx.stockAdjustment.count()) + 1;
       const adjustment = await tx.stockAdjustment.create({
         data: {
-          number: docNumber('ADJ', seq),
+          number: await nextDocNumber(tx, 'ADJ'),
           warehouseId: warehouse.id,
           reason: AdjustmentReason.COUNT_CORRECTION,
           notes: 'Opening stock count',

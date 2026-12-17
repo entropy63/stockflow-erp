@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, getToken, setToken } from '../lib/api';
+import { api, SESSION_EXPIRED_EVENT } from '../lib/api';
 import { can, type Permission } from '../lib/permissions';
 import type { User } from '../types';
 
@@ -8,7 +8,7 @@ interface AuthContextValue {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   can: (permission: Permission) => boolean;
 }
 
@@ -18,42 +18,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // On boot, if we have a stored token, resolve the current user. A stale or
-  // invalid token clears itself so the app falls back to the login screen.
+  // On boot, ask the server who we are. The session cookie (if any) is sent
+  // automatically; no valid session simply means the login screen.
   useEffect(() => {
     let cancelled = false;
-    async function bootstrap() {
-      if (!getToken()) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const { user } = await api.get<{ user: User }>('/auth/me');
+    api
+      .get<{ user: User }>('/auth/me')
+      .then(({ user }) => {
         if (!cancelled) setUser(user);
-      } catch {
-        setToken(null);
-      } finally {
+      })
+      .catch(() => {
+        /* not signed in */
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false);
-      }
-    }
-    bootstrap();
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // Any 401 mid-session (expired, or the account was deactivated) signs out.
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
+
   const login = useCallback(async (email: string, password: string) => {
-    const { token, user } = await api.post<{ token: string; user: User }>('/auth/login', {
-      email,
-      password,
-    });
-    setToken(token);
+    const { user } = await api.post<{ user: User }>('/auth/login', { email, password });
     setUser(user);
   }, []);
 
-  const logout = useCallback(() => {
-    setToken(null);
-    setUser(null);
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } finally {
+      setUser(null);
+    }
   }, []);
 
   const value = useMemo<AuthContextValue>(

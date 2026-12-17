@@ -1,8 +1,9 @@
 import { Prisma, PurchaseOrderStatus, MovementType } from '@prisma/client';
 import { prisma } from '../../db';
-import { NotFoundError, BusinessRuleError, ValidationError } from '../../domain/errors';
+import { NotFoundError, BusinessRuleError, ValidationError, ConflictError } from '../../domain/errors';
+import { lockRow } from '../../lib/locks';
 import { computeLineTotals, sumLineTotals } from '../../domain/pricing';
-import { docNumber } from '../../lib/document-number';
+import { nextDocNumber } from '../../lib/document-number';
 import { postMovements, type MovementInput } from '../inventory/inventory.engine';
 import * as purchasingRepo from './purchasing.repository';
 import type { PurchaseOrderFilters } from './purchasing.repository';
@@ -56,10 +57,10 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput, userI
   const { rows, totals } = buildLines(input.lines);
 
   return prisma.$transaction(async (tx) => {
-    const seq = (await tx.purchaseOrder.count()) + 1;
+    const number = await nextDocNumber(tx, 'PO');
     return tx.purchaseOrder.create({
       data: {
-        number: docNumber('PO', seq),
+        number,
         status: PurchaseOrderStatus.DRAFT,
         supplierId: input.supplierId,
         expectedDate: input.expectedDate,
@@ -82,6 +83,11 @@ export async function updatePurchaseOrder(id: string, input: UpdatePurchaseOrder
   }
 
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'purchase_orders', id);
+    const fresh = await tx.purchaseOrder.findUniqueOrThrow({ where: { id } });
+    if (fresh.status !== PurchaseOrderStatus.DRAFT) {
+      throw new ConflictError('This purchase order was changed by someone else. Refresh and try again.');
+    }
     // Replace lines wholesale when provided, then recompute document totals.
     if (input.lines) {
       const { rows, totals } = buildLines(input.lines);
@@ -112,16 +118,33 @@ export async function updatePurchaseOrder(id: string, input: UpdatePurchaseOrder
   });
 }
 
+// Apply a status change only if the order is still in one of the expected
+// statuses. If a concurrent request (e.g. a double click) changed it first,
+// zero rows match and we report a conflict instead of applying it twice.
+async function transition(
+  id: string,
+  from: PurchaseOrderStatus[],
+  data: Prisma.PurchaseOrderUncheckedUpdateManyInput,
+) {
+  const { count } = await prisma.purchaseOrder.updateMany({
+    where: { id, status: { in: from } },
+    data,
+  });
+  if (count === 0) {
+    throw new ConflictError('This purchase order was changed by someone else. Refresh and try again.');
+  }
+  return prisma.purchaseOrder.findUniqueOrThrow({
+    where: { id },
+    include: { lines: { include: { product: true } }, supplier: true },
+  });
+}
+
 export async function submitPurchaseOrder(id: string) {
   const order = await getPurchaseOrder(id);
   if (order.status !== PurchaseOrderStatus.DRAFT) {
     throw new BusinessRuleError('Only draft purchase orders can be submitted');
   }
-  return prisma.purchaseOrder.update({
-    where: { id },
-    data: { status: PurchaseOrderStatus.SUBMITTED },
-    include: { lines: { include: { product: true } }, supplier: true },
-  });
+  return transition(id, [PurchaseOrderStatus.DRAFT], { status: PurchaseOrderStatus.SUBMITTED });
 }
 
 export async function approvePurchaseOrder(id: string, userId?: string) {
@@ -129,14 +152,10 @@ export async function approvePurchaseOrder(id: string, userId?: string) {
   if (order.status !== PurchaseOrderStatus.SUBMITTED) {
     throw new BusinessRuleError('Only submitted purchase orders can be approved');
   }
-  return prisma.purchaseOrder.update({
-    where: { id },
-    data: {
-      status: PurchaseOrderStatus.APPROVED,
-      approvedById: userId,
-      approvedAt: new Date(),
-    },
-    include: { lines: { include: { product: true } }, supplier: true },
+  return transition(id, [PurchaseOrderStatus.SUBMITTED], {
+    status: PurchaseOrderStatus.APPROVED,
+    approvedById: userId,
+    approvedAt: new Date(),
   });
 }
 
@@ -150,11 +169,7 @@ export async function cancelPurchaseOrder(id: string) {
   if (!cancellable.includes(order.status)) {
     throw new BusinessRuleError(`A ${order.status} purchase order cannot be cancelled`);
   }
-  return prisma.purchaseOrder.update({
-    where: { id },
-    data: { status: PurchaseOrderStatus.CANCELLED },
-    include: { lines: { include: { product: true } }, supplier: true },
-  });
+  return transition(id, cancellable, { status: PurchaseOrderStatus.CANCELLED });
 }
 
 // Receive goods against an approved PO. Creates a GoodsReceipt, bumps each PO
@@ -162,6 +177,7 @@ export async function cancelPurchaseOrder(id: string) {
 // advances the PO status — all in one transaction.
 export async function receiveGoods(id: string, input: ReceiveInput, userId?: string) {
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'purchase_orders', id);
     const po = await tx.purchaseOrder.findUnique({ where: { id }, include: { lines: true } });
     if (!po) {
       throw new NotFoundError('Purchase order', id);
@@ -190,11 +206,10 @@ export async function receiveGoods(id: string, input: ReceiveInput, userId?: str
         );
       }
     }
-
-    const seq = (await tx.goodsReceipt.count()) + 1;
+    const number = await nextDocNumber(tx, 'GR');
     const receipt = await tx.goodsReceipt.create({
       data: {
-        number: docNumber('GR', seq),
+        number,
         purchaseOrderId: id,
         warehouseId: input.warehouseId,
         receivedDate: input.receivedDate ?? new Date(),

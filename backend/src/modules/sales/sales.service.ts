@@ -1,8 +1,9 @@
 import { Prisma, SalesOrderStatus, InvoiceStatus, MovementType } from '@prisma/client';
 import { prisma } from '../../db';
-import { NotFoundError, BusinessRuleError, ValidationError } from '../../domain/errors';
+import { NotFoundError, BusinessRuleError, ValidationError, ConflictError } from '../../domain/errors';
+import { lockRow } from '../../lib/locks';
 import { computeLineTotals, sumLineTotals } from '../../domain/pricing';
-import { docNumber } from '../../lib/document-number';
+import { nextDocNumber } from '../../lib/document-number';
 import { postMovements, type MovementInput } from '../inventory/inventory.engine';
 import * as salesRepo from './sales.repository';
 import type { SalesOrderFilters } from './sales.repository';
@@ -55,10 +56,10 @@ export async function createSalesOrder(input: CreateSalesOrderInput, userId?: st
   const { rows, totals } = buildLines(input.lines);
 
   return prisma.$transaction(async (tx) => {
-    const seq = (await tx.salesOrder.count()) + 1;
+    const number = await nextDocNumber(tx, 'SO');
     return tx.salesOrder.create({
       data: {
-        number: docNumber('SO', seq),
+        number,
         status: SalesOrderStatus.DRAFT,
         customerId: input.customerId,
         notes: input.notes,
@@ -80,6 +81,11 @@ export async function updateSalesOrder(id: string, input: UpdateSalesOrderInput)
   }
 
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'sales_orders', id);
+    const fresh = await tx.salesOrder.findUniqueOrThrow({ where: { id } });
+    if (fresh.status !== SalesOrderStatus.DRAFT) {
+      throw new ConflictError('This sales order was changed by someone else. Refresh and try again.');
+    }
     if (input.lines) {
       const { rows, totals } = buildLines(input.lines);
       await tx.salesOrderLine.deleteMany({ where: { salesOrderId: id } });
@@ -108,16 +114,29 @@ export async function updateSalesOrder(id: string, input: UpdateSalesOrderInput)
   });
 }
 
+// Apply a status change only if the order is still in an expected status, so a
+// concurrent request can't apply the same change twice.
+async function transition(
+  id: string,
+  from: SalesOrderStatus[],
+  data: Prisma.SalesOrderUncheckedUpdateManyInput,
+) {
+  const { count } = await prisma.salesOrder.updateMany({ where: { id, status: { in: from } }, data });
+  if (count === 0) {
+    throw new ConflictError('This sales order was changed by someone else. Refresh and try again.');
+  }
+  return prisma.salesOrder.findUniqueOrThrow({
+    where: { id },
+    include: { lines: { include: { product: true } }, customer: true },
+  });
+}
+
 export async function confirmSalesOrder(id: string) {
   const order = await getSalesOrder(id);
   if (order.status !== SalesOrderStatus.DRAFT) {
     throw new BusinessRuleError('Only draft sales orders can be confirmed');
   }
-  return prisma.salesOrder.update({
-    where: { id },
-    data: { status: SalesOrderStatus.CONFIRMED },
-    include: { lines: { include: { product: true } }, customer: true },
-  });
+  return transition(id, [SalesOrderStatus.DRAFT], { status: SalesOrderStatus.CONFIRMED });
 }
 
 export async function cancelSalesOrder(id: string) {
@@ -128,11 +147,7 @@ export async function cancelSalesOrder(id: string) {
       `A ${order.status} sales order cannot be cancelled once goods have shipped`,
     );
   }
-  return prisma.salesOrder.update({
-    where: { id },
-    data: { status: SalesOrderStatus.CANCELLED },
-    include: { lines: { include: { product: true } }, customer: true },
-  });
+  return transition(id, cancellable, { status: SalesOrderStatus.CANCELLED });
 }
 
 // Ship goods against a confirmed SO. Creates a Shipment, bumps shippedQty, posts
@@ -140,6 +155,7 @@ export async function cancelSalesOrder(id: string) {
 // and advances the SO status — all atomically.
 export async function shipGoods(id: string, input: ShipInput, userId?: string) {
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'sales_orders', id);
     const so = await tx.salesOrder.findUnique({ where: { id }, include: { lines: true } });
     if (!so) {
       throw new NotFoundError('Sales order', id);
@@ -167,11 +183,10 @@ export async function shipGoods(id: string, input: ShipInput, userId?: string) {
         );
       }
     }
-
-    const seq = (await tx.shipment.count()) + 1;
+    const number = await nextDocNumber(tx, 'SH');
     const shipment = await tx.shipment.create({
       data: {
-        number: docNumber('SH', seq),
+        number,
         salesOrderId: id,
         warehouseId: input.warehouseId,
         shippedDate: input.shippedDate ?? new Date(),
@@ -224,6 +239,7 @@ export async function shipGoods(id: string, input: ShipInput, userId?: string) {
 // every ordered unit has been invoiced, the SO moves to INVOICED.
 export async function createInvoice(id: string, input: CreateInvoiceInput, userId?: string) {
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'sales_orders', id);
     const so = await tx.salesOrder.findUnique({ where: { id }, include: { lines: true } });
     if (!so) {
       throw new NotFoundError('Sales order', id);
@@ -263,10 +279,10 @@ export async function createInvoice(id: string, input: CreateInvoiceInput, userI
     }
 
     const totals = sumLineTotals(invoiceLines);
-    const seq = (await tx.invoice.count()) + 1;
+    const number = await nextDocNumber(tx, 'INV');
     const invoice = await tx.invoice.create({
       data: {
-        number: docNumber('INV', seq),
+        number,
         salesOrderId: id,
         status: InvoiceStatus.ISSUED,
         issueDate: new Date(),

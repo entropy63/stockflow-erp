@@ -1,6 +1,7 @@
 import { SalesOrderStatus, InvoiceStatus } from '@prisma/client';
 import { prisma } from '../../db';
-import { NotFoundError, BusinessRuleError } from '../../domain/errors';
+import { NotFoundError, BusinessRuleError, ConflictError } from '../../domain/errors';
+import { lockRow } from '../../lib/locks';
 import * as invoicesRepo from './invoices.repository';
 import type { InvoiceFilters } from './invoices.repository';
 
@@ -22,9 +23,15 @@ export async function payInvoice(id: string) {
   if (invoice.status !== InvoiceStatus.ISSUED) {
     throw new BusinessRuleError(`Only issued invoices can be marked paid (current: ${invoice.status})`);
   }
-  return prisma.invoice.update({
-    where: { id },
+  const { count } = await prisma.invoice.updateMany({
+    where: { id, status: InvoiceStatus.ISSUED },
     data: { status: InvoiceStatus.PAID },
+  });
+  if (count === 0) {
+    throw new ConflictError('This invoice was changed by someone else. Refresh and try again.');
+  }
+  return prisma.invoice.findUniqueOrThrow({
+    where: { id },
     include: { lines: true, salesOrder: { include: { customer: true } } },
   });
 }
@@ -33,6 +40,7 @@ export async function payInvoice(id: string) {
 // re-invoiced. If that SO had reached INVOICED, it steps back to a shipped state.
 export async function voidInvoice(id: string) {
   return prisma.$transaction(async (tx) => {
+    await lockRow(tx, 'invoices', id);
     const invoice = await tx.invoice.findUnique({ where: { id }, include: { lines: true } });
     if (!invoice) {
       throw new NotFoundError('Invoice', id);
@@ -43,6 +51,9 @@ export async function voidInvoice(id: string) {
     if (invoice.status === InvoiceStatus.PAID) {
       throw new BusinessRuleError('A paid invoice cannot be voided');
     }
+
+    // Also lock the sales order: voiding changes its invoiced quantities.
+    await lockRow(tx, 'sales_orders', invoice.salesOrderId);
 
     for (const line of invoice.lines) {
       await tx.salesOrderLine.update({

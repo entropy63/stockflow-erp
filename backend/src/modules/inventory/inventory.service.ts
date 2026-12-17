@@ -1,6 +1,6 @@
 import { MovementType } from '@prisma/client';
 import { prisma } from '../../db';
-import { docNumber } from '../../lib/document-number';
+import { nextDocNumber } from '../../lib/document-number';
 import { postMovements, type MovementInput } from './inventory.engine';
 import * as inventoryRepo from './inventory.repository';
 import type { BalanceFilters, MovementFilters } from './inventory.repository';
@@ -21,11 +21,11 @@ export async function listMovements(filters: MovementFilters) {
 // that would go negative) rolls back the entire adjustment.
 export async function createAdjustment(input: CreateAdjustmentInput, userId?: string) {
   return prisma.$transaction(async (tx) => {
-    const seq = (await tx.stockAdjustment.count()) + 1;
+    const number = await nextDocNumber(tx, 'ADJ');
 
     const adjustment = await tx.stockAdjustment.create({
       data: {
-        number: docNumber('ADJ', seq),
+        number,
         warehouseId: input.warehouseId,
         reason: input.reason,
         notes: input.notes,
@@ -56,11 +56,11 @@ export async function createAdjustment(input: CreateAdjustmentInput, userId?: st
 // sufficient stock by the engine) and TRANSFER_IN to the destination.
 export async function createTransfer(input: CreateTransferInput, userId?: string) {
   return prisma.$transaction(async (tx) => {
-    const seq = (await tx.stockTransfer.count()) + 1;
+    const number = await nextDocNumber(tx, 'TRF');
 
     const transfer = await tx.stockTransfer.create({
       data: {
-        number: docNumber('TRF', seq),
+        number,
         fromWarehouseId: input.fromWarehouseId,
         toWarehouseId: input.toWarehouseId,
         notes: input.notes,

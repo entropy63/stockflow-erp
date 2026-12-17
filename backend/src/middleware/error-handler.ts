@@ -1,7 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
 import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
-import { AppError } from '../domain/errors';
+import { AppError, TooManyRequestsError } from '../domain/errors';
 import { env } from '../env';
 
 // Single place that turns any thrown value into the response contract:
@@ -10,6 +10,9 @@ import { env } from '../env';
 // double-send bugs you get from a long if/else chain.
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof AppError) {
+    if (err instanceof TooManyRequestsError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+    }
     res.status(err.status).json({
       error: { code: err.code, message: err.message, details: err.details },
     });

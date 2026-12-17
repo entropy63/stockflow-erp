@@ -51,3 +51,14 @@ export class BusinessRuleError extends AppError {
   readonly status = 422;
   readonly code = 'BUSINESS_RULE';
 }
+
+export class TooManyRequestsError extends AppError {
+  readonly status = 429;
+  readonly code = 'TOO_MANY_REQUESTS';
+  constructor(
+    message: string,
+    readonly retryAfterSeconds: number,
+  ) {
+    super(message);
+  }
+}
